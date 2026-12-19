@@ -3,6 +3,7 @@ use std::ptr;
 
 use super::cf_object::CfObject;
 use super::control_address::ControlAddress;
+use super::control_transport::ControlTransport;
 use super::ffi::{
     CF_PLUGIN_INTERFACE, ComSelf, IO_MAIN_PORT_DEFAULT, IOCreatePlugInInterfaceForService,
     IOServiceGetMatchingServices, IOServiceMatching, KERN_SUCCESS, PlugInVtable,
@@ -28,35 +29,6 @@ pub(crate) struct UvcInterface {
 }
 
 impl UvcInterface {
-    pub(crate) fn class_descriptors(&self) -> Vec<Vec<u8>> {
-        let mut found = Vec::new();
-        let mut current: *const c_void = ptr::null();
-        for _ in 0..MAX_DESCRIPTORS {
-            // SAFETY: `handle` is a live interface; `current` is null or a pointer this
-            // same call returned, which stays valid while the interface is alive.
-            let next = unsafe {
-                ((**self.handle).find_next_associated_descriptor)(
-                    self.com_self(),
-                    current,
-                    CS_INTERFACE,
-                )
-            };
-            if next.is_null() {
-                break;
-            }
-            // SAFETY: IOKit returns a pointer to a descriptor whose first byte is its length.
-            let length = usize::from(unsafe { *next.cast::<u8>() });
-            if length < 3 {
-                break;
-            }
-            // SAFETY: the descriptor spans `length` readable bytes, per its own header.
-            let bytes = unsafe { std::slice::from_raw_parts(next.cast::<u8>(), length) };
-            found.push(bytes.to_vec());
-            current = next;
-        }
-        found
-    }
-
     fn com_self(&self) -> ComSelf {
         self.handle.cast()
     }
@@ -133,19 +105,6 @@ impl UvcInterface {
         Ok(uvc)
     }
 
-    pub(crate) fn get(
-        &self,
-        address: ControlAddress,
-        buffer: &mut [u8],
-        request: UvcGet,
-    ) -> Result<usize, UsbError> {
-        let length = u16::try_from(buffer.len().min(MAX_TRANSFER)).unwrap_or(0);
-        let mut transfer = self.request(address, request as u8, REQUEST_TYPE_CLASS_INTERFACE_IN);
-        transfer.w_length = length;
-        transfer.p_data = buffer.as_mut_ptr().cast();
-        self.control("GET", &mut transfer)
-    }
-
     pub(crate) fn open_first(vendor_id: u16) -> Result<Option<Self>, UsbError> {
         // SAFETY: the class name is a valid NUL-terminated string literal.
         let matching = unsafe { IOServiceMatching(c"IOUSBHostInterface".as_ptr()) };
@@ -180,10 +139,6 @@ impl UvcInterface {
         Ok(None)
     }
 
-    pub(crate) fn product_id(&self) -> u16 {
-        self.product_id
-    }
-
     fn request(&self, address: ControlAddress, request: u8, request_type: u8) -> UsbDevRequest {
         UsbDevRequest {
             bm_request_type: request_type,
@@ -195,8 +150,56 @@ impl UvcInterface {
             w_len_done: 0,
         }
     }
+}
 
-    pub(crate) fn set(&self, address: ControlAddress, data: &[u8]) -> Result<(), UsbError> {
+impl ControlTransport for UvcInterface {
+    fn class_descriptors(&self) -> Vec<Vec<u8>> {
+        let mut found = Vec::new();
+        let mut current: *const c_void = ptr::null();
+        for _ in 0..MAX_DESCRIPTORS {
+            // SAFETY: `handle` is a live interface; `current` is null or a pointer this
+            // same call returned, which stays valid while the interface is alive.
+            let next = unsafe {
+                ((**self.handle).find_next_associated_descriptor)(
+                    self.com_self(),
+                    current,
+                    CS_INTERFACE,
+                )
+            };
+            if next.is_null() {
+                break;
+            }
+            // SAFETY: IOKit returns a pointer to a descriptor whose first byte is its length.
+            let length = usize::from(unsafe { *next.cast::<u8>() });
+            if length < 3 {
+                break;
+            }
+            // SAFETY: the descriptor spans `length` readable bytes, per its own header.
+            let bytes = unsafe { std::slice::from_raw_parts(next.cast::<u8>(), length) };
+            found.push(bytes.to_vec());
+            current = next;
+        }
+        found
+    }
+
+    fn get(
+        &self,
+        address: ControlAddress,
+        buffer: &mut [u8],
+        request: UvcGet,
+    ) -> Result<usize, UsbError> {
+        let length = u16::try_from(buffer.len().min(MAX_TRANSFER)).unwrap_or(0);
+        let mut transfer = self.request(address, request as u8, REQUEST_TYPE_CLASS_INTERFACE_IN);
+        transfer.w_length = length;
+        transfer.p_data = buffer.as_mut_ptr().cast();
+        self.control("GET", &mut transfer)
+    }
+
+    fn product_id(&self) -> u16 {
+        self.product_id
+    }
+
+    fn set(&self, address: ControlAddress, data: &[u8]) -> Result<(), UsbError> {
         let mut staging = [0u8; MAX_TRANSFER];
         let length = data.len().min(MAX_TRANSFER);
         staging[..length].copy_from_slice(&data[..length]);

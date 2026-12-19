@@ -1,0 +1,186 @@
+{
+  "machine": {
+    "chip": "Apple M1 Pro",
+    "macos": "26.5.1",
+    "memory_gigabytes": 16
+  },
+  "runs_per_app": 5,
+  "apps": {
+    "obsbot_center": {
+      "runs": [
+        {
+          "camera_ready_seconds": 5.892,
+          "window_ready_seconds": 1.624,
+          "idle_cpu_percent": 55.35,
+          "memory_megabytes": 627.5,
+          "network_endpoints": 11,
+          "processes": 4,
+          "threads": 92
+        },
+        {
+          "camera_ready_seconds": 5.758,
+          "window_ready_seconds": 1.434,
+          "idle_cpu_percent": 54.77,
+          "memory_megabytes": 628.9,
+          "network_endpoints": 13,
+          "processes": 4,
+          "threads": 92
+        },
+        {
+          "camera_ready_seconds": 5.762,
+          "window_ready_seconds": 1.463,
+          "idle_cpu_percent": 53.94,
+          "memory_megabytes": 629.7,
+          "network_endpoints": 11,
+          "processes": 4,
+          "threads": 91
+        },
+        {
+          "camera_ready_seconds": 5.761,
+          "window_ready_seconds": 1.515,
+          "idle_cpu_percent": 52.96,
+          "memory_megabytes": 628.3,
+          "network_endpoints": 11,
+          "processes": 4,
+          "threads": 91
+        },
+        {
+          "camera_ready_seconds": 5.693,
+          "window_ready_seconds": 1.443,
+          "idle_cpu_percent": 55.07,
+          "memory_megabytes": 616.5,
+          "network_endpoints": 11,
+          "processes": 4,
+          "threads": 92
+        }
+      ],
+      "size_megabytes": 725.5,
+      "summary": {
+        "camera_ready_seconds": {
+          "maximum": 5.892,
+          "median": 5.761,
+          "minimum": 5.693
+        },
+        "window_ready_seconds": {
+          "maximum": 1.624,
+          "median": 1.463,
+          "minimum": 1.434
+        },
+        "idle_cpu_percent": {
+          "maximum": 55.35,
+          "median": 54.77,
+          "minimum": 52.96
+        },
+        "memory_megabytes": {
+          "maximum": 629.7,
+          "median": 628.3,
+          "minimum": 616.5
+        },
+        "network_endpoints": {
+          "maximum": 13,
+          "median": 11,
+          "minimum": 11
+        },
+        "processes": {
+          "maximum": 4,
+          "median": 4,
+          "minimum": 4
+        },
+        "threads": {
+          "maximum": 92,
+          "median": 92,
+          "minimum": 91
+        }
+      },
+      "version": "2.0.18"
+    },
+    "webcamcraft": {
+      "runs": [
+        {
+          "camera_ready_seconds": 0.15,
+          "window_ready_seconds": 0.17,
+          "idle_cpu_percent": 0.79,
+          "memory_megabytes": 80.3,
+          "network_endpoints": 0,
+          "processes": 2,
+          "threads": 12
+        },
+        {
+          "camera_ready_seconds": 0.15,
+          "window_ready_seconds": 0.164,
+          "idle_cpu_percent": 0.84,
+          "memory_megabytes": 80.7,
+          "network_endpoints": 0,
+          "processes": 2,
+          "threads": 12
+        },
+        {
+          "camera_ready_seconds": 0.151,
+          "window_ready_seconds": 0.162,
+          "idle_cpu_percent": 0.94,
+          "memory_megabytes": 80.6,
+          "network_endpoints": 0,
+          "processes": 2,
+          "threads": 11
+        },
+        {
+          "camera_ready_seconds": 0.142,
+          "window_ready_seconds": 0.16,
+          "idle_cpu_percent": 0.84,
+          "memory_megabytes": 80.3,
+          "network_endpoints": 0,
+          "processes": 2,
+          "threads": 10
+        },
+        {
+          "camera_ready_seconds": 0.142,
+          "window_ready_seconds": 0.162,
+          "idle_cpu_percent": 0.89,
+          "memory_megabytes": 80.5,
+          "network_endpoints": 0,
+          "processes": 2,
+          "threads": 12
+        }
+      ],
+      "size_megabytes": 10.0,
+      "summary": {
+        "camera_ready_seconds": {
+          "maximum": 0.151,
+          "median": 0.15,
+          "minimum": 0.142
+        },
+        "window_ready_seconds": {
+          "maximum": 0.17,
+          "median": 0.162,
+          "minimum": 0.16
+        },
+        "idle_cpu_percent": {
+          "maximum": 0.94,
+          "median": 0.84,
+          "minimum": 0.79
+        },
+        "memory_megabytes": {
+          "maximum": 80.7,
+          "median": 80.5,
+          "minimum": 80.3
+        },
+        "network_endpoints": {
+          "maximum": 0,
+          "median": 0,
+          "minimum": 0
+        },
+        "processes": {
+          "maximum": 2,
+          "median": 2,
+          "minimum": 2
+        },
+        "threads": {
+          "maximum": 12,
+          "median": 12,
+          "minimum": 10
+        }
+      },
+      "version": "0.1.0"
+    }
+  }
+}

@@ -3,13 +3,16 @@ use std::io::Write as _;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::picture_controls;
 use super::session::Session;
 use crate::proto::wire::{OBSBOT_VENDOR_ID, TINY_2_PRODUCT_ID};
 use crate::proto::{
     AiMode, CameraStatus, Command, Fov, GimbalAngles, HumanFraming, ImageControl, RunState,
     TrackingSpeed,
 };
-use crate::usb::UvcInterface;
+use crate::usb::{ControlTransport as _, UvcInterface};
+
+type UsbSession = Session<UvcInterface>;
 
 const MODE_TIMEOUT: Duration = Duration::from_secs(6);
 const QUICK_TIMEOUT: Duration = Duration::from_secs(3);
@@ -76,14 +79,14 @@ fn hardware_full_check() {
     );
 }
 
-fn identity(checks: &mut Checks, product_id: u16, session: &Session) {
+fn identity(checks: &mut Checks, product_id: u16, session: &UsbSession) {
     checks.record(
         "identity",
         (product_id == TINY_2_PRODUCT_ID)
             .then(|| format!("{} (pid {product_id:#06x})", session.model()))
             .ok_or_else(|| format!("unexpected product id {product_id:#06x}")),
     );
-    let units = session.units();
+    let units = session.bus().units();
     checks.record(
         "descriptors",
         match (units.camera_terminal, units.extension, units.processing) {
@@ -100,7 +103,7 @@ fn identity(checks: &mut Checks, product_id: u16, session: &Session) {
     );
 }
 
-fn baseline(checks: &mut Checks, session: &mut Session) -> CameraStatus {
+fn baseline(checks: &mut Checks, session: &mut UsbSession) -> CameraStatus {
     let baseline = match session.status() {
         Ok(status) => status,
         Err(error) => panic!("status read failed, nothing else can run: {error}"),
@@ -123,7 +126,7 @@ fn baseline(checks: &mut Checks, session: &mut Session) -> CameraStatus {
     baseline
 }
 
-fn expect_run_state(checks: &mut Checks, run_state: RunState, session: &mut Session) {
+fn expect_run_state(checks: &mut Checks, run_state: RunState, session: &mut UsbSession) {
     let outcome = send(Command::RunState(run_state), session).and_then(|()| {
         wait_for(
             |status| status.run_state == Some(run_state),
@@ -135,7 +138,7 @@ fn expect_run_state(checks: &mut Checks, run_state: RunState, session: &mut Sess
     checks.record(&format!("run state {run_state:?}"), outcome);
 }
 
-fn modes(checks: &mut Checks, session: &mut Session) {
+fn modes(checks: &mut Checks, session: &mut UsbSession) {
     let modes = HumanFraming::ALL
         .map(AiMode::Human)
         .into_iter()
@@ -160,7 +163,7 @@ fn modes(checks: &mut Checks, session: &mut Session) {
     }
 }
 
-fn view(checks: &mut Checks, session: &mut Session) {
+fn view(checks: &mut Checks, session: &mut UsbSession) {
     for fov in [Fov::Medium, Fov::Narrow, Fov::Wide] {
         let outcome = send(Command::Fov(fov), session).and_then(|()| {
             wait_for(|status| status.fov == Some(fov), session, QUICK_TIMEOUT)
@@ -191,7 +194,7 @@ fn view(checks: &mut Checks, session: &mut Session) {
     checks.record("zoom 1.00x", reset);
 }
 
-fn gimbal(checks: &mut Checks, session: &mut Session) {
+fn gimbal(checks: &mut Checks, session: &mut UsbSession) {
     let centred = send(Command::GimbalAngle(GimbalAngles::default()), session).and_then(|()| {
         thread::sleep(Duration::from_millis(1500));
         settle(session).map(|angles| format!("{angles:?}"))
@@ -236,7 +239,7 @@ fn gimbal(checks: &mut Checks, session: &mut Session) {
 fn probe_speed(
     axis: impl Fn(GimbalAngles) -> f32,
     probe: GimbalAngles,
-    session: &mut Session,
+    session: &mut UsbSession,
 ) -> Outcome {
     let before = settle(session)?;
     send(Command::GimbalSpeed(probe), session)?;
@@ -252,8 +255,8 @@ fn probe_speed(
     ))
 }
 
-fn image(checks: &mut Checks, session: &Session) {
-    let controls = session.supported_image_controls();
+fn image(checks: &mut Checks, session: &UsbSession) {
+    let controls = picture_controls::supported(session.bus());
     checks.record(
         "image controls listed",
         if controls.is_empty() {
@@ -263,8 +266,7 @@ fn image(checks: &mut Checks, session: &Session) {
         },
     );
     for &control in &controls {
-        let outcome = session
-            .read_image_control(control)
+        let outcome = picture_controls::read(session.bus(), control)
             .map(|control_state| {
                 format!(
                     "value {} range {}..={} step {} default {}",
@@ -283,15 +285,13 @@ fn image(checks: &mut Checks, session: &Session) {
     }
 }
 
-fn nudge_brightness(session: &Session) -> Outcome {
+fn nudge_brightness(session: &UsbSession) -> Outcome {
     let read = || {
-        session
-            .read_image_control(ImageControl::Brightness)
+        picture_controls::read(session.bus(), ImageControl::Brightness)
             .map_err(|error| error.to_string())
     };
     let write = |value| {
-        session
-            .write_image_control(ImageControl::Brightness, value)
+        picture_controls::write(session.bus(), ImageControl::Brightness, value)
             .map_err(|error| error.to_string())
     };
     let original = read()?;
@@ -315,7 +315,7 @@ fn nudge_brightness(session: &Session) -> Outcome {
     }
 }
 
-fn camera_picture(checks: &mut Checks, session: &mut Session) {
+fn camera_picture(checks: &mut Checks, session: &mut UsbSession) {
     checks.record(
         "firmware version",
         session
@@ -337,7 +337,7 @@ fn camera_picture(checks: &mut Checks, session: &mut Session) {
     checks.record("mirror toggle and restore", toggle_mirror(session));
 }
 
-fn toggle_hdr(session: &mut Session) -> Outcome {
+fn toggle_hdr(session: &mut UsbSession) -> Outcome {
     let original = session
         .status()
         .map_err(|error| error.to_string())?
@@ -362,7 +362,7 @@ fn toggle_hdr(session: &mut Session) -> Outcome {
     }
 }
 
-fn toggle_face_exposure(original: bool, session: &mut Session) -> Outcome {
+fn toggle_face_exposure(original: bool, session: &mut UsbSession) -> Outcome {
     let switched = send(Command::FaceExposure(!original), session)
         .and_then(|()| poll_face_exposure(Some(!original), session));
     let restored = send(Command::FaceExposure(original), session)
@@ -375,7 +375,7 @@ fn toggle_face_exposure(original: bool, session: &mut Session) -> Outcome {
     }
 }
 
-fn poll_face_exposure(expected: Option<bool>, session: &mut Session) -> Result<bool, String> {
+fn poll_face_exposure(expected: Option<bool>, session: &mut UsbSession) -> Result<bool, String> {
     let started = Instant::now();
     let mut last = Err("never read".to_owned());
     while started.elapsed() < MODE_TIMEOUT {
@@ -390,7 +390,7 @@ fn poll_face_exposure(expected: Option<bool>, session: &mut Session) -> Result<b
     Err(format!("last read {last:?}"))
 }
 
-fn toggle_mirror(session: &mut Session) -> Outcome {
+fn toggle_mirror(session: &mut UsbSession) -> Outcome {
     let original = session.mirror().map_err(|error| error.to_string())?;
     let switched =
         send(Command::Mirror(!original), session).and_then(|()| poll_mirror(!original, session));
@@ -404,7 +404,7 @@ fn toggle_mirror(session: &mut Session) -> Outcome {
     }
 }
 
-fn poll_mirror(expected: bool, session: &mut Session) -> Result<Duration, String> {
+fn poll_mirror(expected: bool, session: &mut UsbSession) -> Result<Duration, String> {
     let started = Instant::now();
     let mut last = Err("never read".to_owned());
     while started.elapsed() < MODE_TIMEOUT {
@@ -417,7 +417,7 @@ fn poll_mirror(expected: bool, session: &mut Session) -> Result<Duration, String
     Err(format!("last read {last:?}"))
 }
 
-fn restore(baseline: CameraStatus, checks: &mut Checks, session: &mut Session) {
+fn restore(baseline: CameraStatus, checks: &mut Checks, session: &mut UsbSession) {
     if let Some(fov) = baseline.fov {
         let _ = send(Command::Fov(fov), session);
     }
@@ -449,7 +449,7 @@ fn restore(baseline: CameraStatus, checks: &mut Checks, session: &mut Session) {
     }
 }
 
-fn set_ai_mode(mode: AiMode, session: &mut Session) -> Outcome {
+fn set_ai_mode(mode: AiMode, session: &mut UsbSession) -> Outcome {
     let mut last = Err("never sent".to_owned());
     for attempt in 1..=3 {
         last = send(Command::AiMode(mode), session).and_then(|()| {
@@ -467,18 +467,18 @@ fn say(line: impl Display) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
-fn send(command: Command, session: &mut Session) -> Result<(), String> {
+fn send(command: Command, session: &mut UsbSession) -> Result<(), String> {
     session.execute(command).map_err(|error| error.to_string())
 }
 
-fn settle(session: &mut Session) -> Result<GimbalAngles, String> {
+fn settle(session: &mut UsbSession) -> Result<GimbalAngles, String> {
     thread::sleep(Duration::from_millis(400));
     session.gimbal_angles().map_err(|error| error.to_string())
 }
 
 fn wait_for(
     expected: impl Fn(&CameraStatus) -> bool,
-    session: &Session,
+    session: &UsbSession,
     timeout: Duration,
 ) -> Result<CameraStatus, String> {
     let started = Instant::now();

@@ -6,7 +6,9 @@ use super::camera_command::CameraCommand;
 use super::camera_state::CameraState;
 use super::connection::Connection;
 use super::preset_store::PresetStore;
+use super::shared_state::SharedState;
 use super::worker::Worker;
+use crate::usb::UsbConnector;
 
 pub(crate) struct CameraLink {
     commands: Option<Sender<CameraCommand>>,
@@ -35,9 +37,9 @@ impl CameraLink {
         let worker = thread::Builder::new().name("camera".into()).spawn(move || {
             Worker {
                 commands: receiver,
+                connector: UsbConnector,
                 presets: PresetStore::load(),
-                repaint: Box::new(repaint),
-                shared: worker_shared,
+                shared: SharedState::new(Box::new(repaint), worker_shared),
             }
             .run();
         });

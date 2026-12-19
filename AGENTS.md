@@ -11,6 +11,13 @@ WebcamCraft (crate and folder `webcamcraft`) is a minimal, fast-cold-start nativ
 
 - Rust (edition 2024, stable toolchain), one cargo crate. Use `cargo` for everything, never `npm`/`npx`/`pnpm`/`yarn`/`bun` (the `enforce-cargo.sh` `PreToolUse` hook blocks them).
 - eframe/egui for the GUI, IOKit through FFI for USB/UVC control, the `log` facade for logging.
+- `tray-icon` + `winit` for the menu bar helper. It is the same binary, copied into `WebcamCraft.app/Contents/Library/LoginItems/WebcamCraft Menu.app` as `webcamcraft-menu`; that name (or `--menu-bar`) selects menu bar mode. The window app starts it after its first frame, and a LaunchAgent (`~/Library/LaunchAgents/local.webcamcraft.menu.plist`) starts it at login unless the user unticks "Start at login".
+- Icons are drawn in Rust (`src/artwork/`), not imported: the menu bar glyph at runtime, the app icon by an ignored test that writes `resources/img/app-icon.png`.
+
+## Architecture
+
+- `proto` encodes and decodes bytes, `usb` talks to IOKit, `camera` runs the device on a worker thread, `ui` draws the window, `menu_bar` draws the status menu, `artwork` draws icons.
+- Camera logic depends on the `usb::ControlTransport` and `usb::Connector` traits, never on `UvcInterface` directly. Unit tests drive `Session` and `Worker` with `test_support::FakeTransport`, which answers with captured camera bytes.
 
 ## Commands
 
@@ -19,6 +26,9 @@ WebcamCraft (crate and folder `webcamcraft`) is a minimal, fast-cold-start nativ
 - Lint: `cargo clippy --all-targets --locked -- -D warnings`
 - Format: `cargo fmt --all -- --check` (fix: `cargo fmt --all`)
 - Hardware check (camera on USB; moves it, then restores it): `cargo test hardware -- --ignored --test-threads=1`
+- App bundle with the menu bar helper and icon: `sh tools/make-app.sh` → `dist/WebcamCraft.app`
+- Redraw the icon images: `cargo test renders_the_icons -- --ignored`
+- Benchmark against OBSBOT Center (launches both apps 5 times each; needs the camera and `dist/WebcamCraft.app`): `python3 tools/benchmark/benchmark.py`, then `python3 tools/benchmark/chart.py` → `resources/img/benchmark.svg`
 - **The CI gate** = `cargo fmt --all -- --check` · `cargo clippy --all-targets --locked -- -D warnings` · `cargo test --locked`. This list is the single source referenced by Git Flow, `/dod`, `/open-pr` and the PR template; all three must pass before every commit. CI runs it on `macos-latest` (`.github/workflows/ci.yml`).
 - The `PostToolUse` hook `.claude/hooks/lint-after-edit.sh` runs `rustfmt` on every edited `.rs` file and then clippy with `-D warnings`; a red result comes back as a hook error to fix before moving on.
 

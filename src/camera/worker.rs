@@ -1,65 +1,51 @@
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::camera_command::{CameraCommand, coalesce};
 use super::camera_error::CameraError;
-use super::camera_state::CameraState;
 use super::connection::Connection;
 use super::image_settings::ImageSettings;
+use super::picture_controls;
 use super::preset::Preset;
 use super::preset_store::PresetStore;
 use super::session::Session;
-use crate::proto::wire::OBSBOT_VENDOR_ID;
-use crate::proto::{CameraStatus, Command, ControlStyle, GimbalAngles, ImageControl, RunState};
-use crate::usb::UvcInterface;
+use super::shared_state::SharedState;
+use crate::proto::{Command, GimbalAngles};
+use crate::usb::Connector;
 
-const SCAN_INTERVAL: Duration = Duration::from_secs(1);
-const STATUS_INTERVAL: Duration = Duration::from_secs(1);
-const STATUS_AFTER_CHANGE: Duration = Duration::from_millis(250);
 const MOTION_WATCHDOG: Duration = Duration::from_millis(600);
+const SCAN_INTERVAL: Duration = Duration::from_secs(1);
+const STATUS_AFTER_CHANGE: Duration = Duration::from_millis(250);
 const STATUS_FAILURES_BEFORE_RECONNECT: u32 = 3;
+const STATUS_INTERVAL: Duration = Duration::from_secs(1);
 const WAKE_SETTLE: Duration = Duration::from_secs(4);
 
-pub(super) struct Worker {
+type CameraSession<C> = Session<<C as Connector>::Transport>;
+
+pub(super) struct Worker<C> {
     pub(super) commands: Receiver<CameraCommand>,
+    pub(super) connector: C,
     pub(super) presets: PresetStore,
-    pub(super) repaint: Box<dyn Fn() + Send>,
-    pub(super) shared: Arc<Mutex<CameraState>>,
+    pub(super) shared: SharedState,
 }
 
+#[derive(Debug, Eq, PartialEq)]
 enum SessionEnd {
     Lost,
     Shutdown,
 }
 
-impl Worker {
-    fn apply_status(&self, status: CameraStatus) -> bool {
-        let mut woke = false;
-        self.update(|state| {
-            woke = state.run_state != Some(RunState::Awake)
-                && status.run_state == Some(RunState::Awake);
-            state.ai_switching = status.ai_mode.is_none();
-            if status.ai_mode.is_some() {
-                state.ai_mode = status.ai_mode;
-            }
-            state.fov = status.fov;
-            state.hdr = status.hdr;
-            state.run_state = status.run_state;
-            state.zoom = u16::from(status.zoom);
-        });
-        woke
-    }
-
-    fn attend(&mut self, mut session: Session) -> SessionEnd {
+impl<C: Connector> Worker<C> {
+    fn attend(&mut self, mut session: CameraSession<C>) -> SessionEnd {
         if let Err(error) = session.greet() {
             log::debug!("greeting unanswered: {error}");
         }
         let model = session.model();
         log::info!("connected to {model}");
-        self.update(|state| state.connection = Connection::Connected { model });
+        self.shared
+            .update(|state| state.connection = Connection::Connected { model });
         match session.firmware_version() {
-            Ok(firmware) => self.update(|state| state.firmware = Some(firmware)),
+            Ok(firmware) => self.shared.update(|state| state.firmware = Some(firmware)),
             Err(error) => log::debug!("firmware version unanswered: {error}"),
         }
 
@@ -72,12 +58,15 @@ impl Worker {
                 match session.status() {
                     Ok(status) => {
                         failures = 0;
-                        if self.apply_status(status) {
+                        if self.shared.update(|state| state.apply_status(status)) {
                             picture_due = Some(Instant::now() + WAKE_SETTLE);
                         }
                         if picture_due.is_some_and(|due| Instant::now() >= due) {
                             picture_due = None;
-                            if self.read(|state| state.image != ImageSettings::NotLoaded) {
+                            if self
+                                .shared
+                                .read(|state| state.image != ImageSettings::NotLoaded)
+                            {
                                 self.read_camera_picture(&mut session);
                             }
                         }
@@ -141,17 +130,19 @@ impl Worker {
     fn handle(
         &mut self,
         command: CameraCommand,
-        session: &mut Session,
+        session: &mut CameraSession<C>,
     ) -> Result<bool, CameraError> {
         match command {
             CameraCommand::LoadImageSettings => {
-                self.update(|state| state.image = ImageSettings::Loading);
-                let settings = load_image_settings(session);
-                self.update(|state| state.image = settings);
+                self.shared
+                    .update(|state| state.image = ImageSettings::Loading);
+                let settings = picture_controls::load(session.bus());
+                self.shared.update(|state| state.image = settings);
                 self.read_camera_picture(session);
                 Ok(false)
             }
             CameraCommand::RecallPreset(slot) => {
+                self.presets.reload();
                 let Some(preset) = self.presets.get(slot) else {
                     return Ok(false);
                 };
@@ -159,9 +150,9 @@ impl Worker {
                 self.send(Command::Zoom(preset.zoom), session)
             }
             CameraCommand::ResetImageSettings => {
-                reset_image_settings(session)?;
-                let settings = load_image_settings(session);
-                self.update(|state| state.image = settings);
+                picture_controls::reset(session.bus())?;
+                let settings = picture_controls::load(session.bus());
+                self.shared.update(|state| state.image = settings);
                 Ok(false)
             }
             CameraCommand::ResetView => {
@@ -170,28 +161,31 @@ impl Worker {
             }
             CameraCommand::SavePreset(slot) => {
                 let angles = session.gimbal_angles()?;
-                let zoom = self.read(|state| state.zoom);
+                let zoom = self.shared.read(|state| state.zoom);
                 if let Err(error) = self.presets.set(Preset { angles, zoom }, slot) {
                     log::warn!("could not save presets: {error}");
                 }
                 let presets = self.presets.slots();
-                self.update(|state| state.presets = presets);
+                self.shared.update(|state| state.presets = presets);
                 Ok(false)
             }
             CameraCommand::Send(command) => self.send(command, session),
             CameraCommand::SetImageControl(control, value) => {
-                session.write_image_control(control, value)?;
-                self.refresh_image_controls(control, session);
+                picture_controls::write(session.bus(), control, value)?;
+                let ImageSettings::Loaded(mut controls) =
+                    self.shared.read(|state| state.image.clone())
+                else {
+                    return Ok(false);
+                };
+                picture_controls::refresh(session.bus(), control, &mut controls);
+                self.shared
+                    .update(|state| state.image = ImageSettings::Loaded(controls));
                 Ok(false)
             }
         }
     }
 
-    fn read<T>(&self, reader: impl FnOnce(&CameraState) -> T) -> T {
-        reader(&self.shared.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    fn read_camera_picture(&self, session: &mut Session) {
+    fn read_camera_picture(&self, session: &mut CameraSession<C>) {
         let face_exposure = session
             .face_exposure()
             .inspect_err(|error| log::debug!("face exposure read failed: {error}"))
@@ -200,54 +194,40 @@ impl Worker {
             .mirror()
             .inspect_err(|error| log::debug!("mirror read failed: {error}"))
             .ok();
-        self.update(|state| {
+        self.shared.update(|state| {
             state.face_exposure = face_exposure.or(state.face_exposure);
             state.mirror = mirror.or(state.mirror);
         });
     }
 
-    fn refresh_image_controls(&self, control: ImageControl, session: &Session) {
-        let ImageSettings::Loaded(mut controls) = self.read(|state| state.image.clone()) else {
-            return;
-        };
-        for entry in &mut controls {
-            if entry.control == control || entry.control.auto_partner() == Some(control) {
-                match session.read_image_control(entry.control) {
-                    Ok(fresh) => *entry = fresh,
-                    Err(error) => log::debug!("re-read of {:?} failed: {error}", entry.control),
-                }
-            }
-        }
-        self.update(|state| state.image = ImageSettings::Loaded(controls));
-    }
-
     fn report(&self, error: &CameraError) {
         log::warn!("{error}");
         let message = error.to_string();
-        self.update(|state| state.last_error = Some(message));
+        self.shared.update(|state| state.last_error = Some(message));
     }
 
     pub(super) fn run(mut self) {
         let presets = self.presets.slots();
-        self.update(|state| state.presets = presets);
+        self.shared.update(|state| state.presets = presets);
         loop {
-            match UvcInterface::open_first(OBSBOT_VENDOR_ID) {
-                Ok(Some(interface)) => {
-                    let ended = self.attend(Session::new(interface));
-                    self.update(|state| *state = state.disconnected(Connection::Searching));
-                    if matches!(ended, SessionEnd::Shutdown) {
+            match self.connector.open() {
+                Ok(Some(transport)) => {
+                    let ended = self.attend(Session::new(transport));
+                    self.shared
+                        .update(|state| *state = state.disconnected(Connection::Searching));
+                    if ended == SessionEnd::Shutdown {
                         return;
                     }
                     continue;
                 }
-                Ok(None) => self.update(|state| {
+                Ok(None) => self.shared.update(|state| {
                     if state.connection != Connection::Searching {
                         *state = state.disconnected(Connection::Searching);
                     }
                 }),
                 Err(error) => {
                     log::warn!("scan failed: {error}");
-                    self.update(|state| {
+                    self.shared.update(|state| {
                         *state = state.disconnected(Connection::Failed(error.to_string()));
                     });
                 }
@@ -261,78 +241,91 @@ impl Worker {
         }
     }
 
-    fn send(&self, command: Command, session: &mut Session) -> Result<bool, CameraError> {
+    fn send(&self, command: Command, session: &mut CameraSession<C>) -> Result<bool, CameraError> {
         session.execute(command)?;
-        self.update(|state| {
-            state.last_error = None;
-            match command {
-                Command::AiMode(mode) => state.ai_mode = Some(mode),
-                Command::FaceExposure(enabled) => state.face_exposure = Some(enabled),
-                Command::Fov(fov) => state.fov = Some(fov),
-                Command::Hdr(enabled) => state.hdr = Some(enabled),
-                Command::Mirror(enabled) => state.mirror = Some(enabled),
-                Command::RunState(run_state) => state.run_state = Some(run_state),
-                Command::TrackingSpeed(speed) => state.tracking_speed = Some(speed),
-                Command::ZoneTracking(enabled) => state.zone_tracking = Some(enabled),
-                Command::Zoom(zoom) => state.zoom = zoom,
-                Command::GimbalAngle(_) | Command::GimbalSpeed(_) | Command::GimbalStop => {}
-            }
-        });
-        Ok(matches!(
-            command,
-            Command::AiMode(_)
-                | Command::Fov(_)
-                | Command::Hdr(_)
-                | Command::RunState(_)
-                | Command::Zoom(_)
-        ))
-    }
-
-    fn update(&self, mutate: impl FnOnce(&mut CameraState)) {
-        mutate(&mut self.shared.lock().unwrap_or_else(PoisonError::into_inner));
-        (self.repaint)();
+        self.shared.update(|state| state.apply_command(command));
+        Ok(command.changes_status())
     }
 }
 
-fn load_image_settings(session: &Session) -> ImageSettings {
-    let supported = session.supported_image_controls();
-    if supported.is_empty() {
-        return ImageSettings::Unavailable(
-            "This camera did not describe any picture controls.".into(),
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+
+    use super::{SessionEnd, Worker};
+    use crate::camera::camera_command::CameraCommand;
+    use crate::camera::camera_state::CameraState;
+    use crate::camera::connection::Connection;
+    use crate::camera::preset_store::PresetStore;
+    use crate::camera::session::Session;
+    use crate::camera::shared_state::SharedState;
+    use crate::proto::wire::{REMO_DEVICE_INFO, REMO_FIRMWARE_VERSION};
+    use crate::proto::{Command, RunState, TrackingSpeed};
+    use crate::test_support::{
+        FIRMWARE_6_0_4_11, FakeConnector, FakeTransport, SLEEPING_STATUS, hex,
+    };
+
+    fn worker(commands: Vec<CameraCommand>) -> (Arc<Mutex<CameraState>>, Worker<FakeConnector>) {
+        let (sender, receiver) = mpsc::channel();
+        for command in commands {
+            sender.send(command).expect("the receiver is alive");
+        }
+        let state = Arc::new(Mutex::new(CameraState::default()));
+        let worker = Worker {
+            commands: receiver,
+            connector: FakeConnector,
+            presets: PresetStore::in_memory(),
+            shared: SharedState::new(Box::new(|| {}), Arc::clone(&state)),
+        };
+        (state, worker)
+    }
+
+    fn camera() -> Session<FakeTransport> {
+        Session::new(
+            FakeTransport::default()
+                .with_reply(REMO_DEVICE_INFO, Vec::new())
+                .with_reply(REMO_FIRMWARE_VERSION, hex(FIRMWARE_6_0_4_11))
+                .with_status(hex(SLEEPING_STATUS)),
+        )
+    }
+
+    #[test]
+    fn connects_reads_the_camera_and_stops_when_the_app_closes() {
+        let (state, mut worker) = worker(Vec::new());
+        assert_eq!(worker.attend(camera()), SessionEnd::Shutdown);
+        let state = state.lock().expect("no panics while held");
+        assert_eq!(
+            state.connection,
+            Connection::Connected {
+                model: "OBSBOT Tiny 2"
+            }
+        );
+        assert_eq!(
+            state.firmware.map(|version| version.to_string()),
+            Some("6.0.4.11".to_owned())
+        );
+        assert_eq!(state.run_state, Some(RunState::Asleep));
+    }
+
+    #[test]
+    fn sends_queued_commands_and_remembers_unreported_settings() {
+        let speed = Command::TrackingSpeed(TrackingSpeed::Sport);
+        let (state, mut worker) = worker(vec![CameraCommand::Send(speed)]);
+        let mut session = camera();
+        let changes_status = worker
+            .handle(CameraCommand::Send(speed), &mut session)
+            .expect("the fake accepts writes");
+        assert!(!changes_status);
+        assert_eq!(
+            state.lock().expect("no panics while held").tracking_speed,
+            Some(TrackingSpeed::Sport)
+        );
+        let writes = session.bus().transport().writes();
+        let expected = speed.to_write(0).expect("tracking speed encodes");
+        assert_eq!(
+            writes.last().map(|(address, _)| address.selector),
+            Some(expected.selector)
         );
     }
-    let controls: Vec<_> = supported
-        .into_iter()
-        .filter_map(|control| match session.read_image_control(control) {
-            Ok(state) => Some(state),
-            Err(error) => {
-                log::debug!("skipping {control:?}: {error}");
-                None
-            }
-        })
-        .collect();
-    if controls.is_empty() {
-        ImageSettings::Unavailable("The camera rejected every picture-control read.".into())
-    } else {
-        ImageSettings::Loaded(controls)
-    }
-}
-
-fn reset_image_settings(session: &Session) -> Result<(), CameraError> {
-    let (switches, values): (Vec<_>, Vec<_>) = session
-        .supported_image_controls()
-        .into_iter()
-        .partition(|control| control.style() == ControlStyle::Toggle);
-    for control in switches.into_iter().chain(values) {
-        let state = session.read_image_control(control)?;
-        let gated_by_auto = control.auto_partner().is_some_and(|auto| {
-            session
-                .read_image_control(auto)
-                .is_ok_and(|auto_state| auto.is_on(auto_state.value))
-        });
-        if !gated_by_auto {
-            session.write_image_control(control, state.default)?;
-        }
-    }
-    Ok(())
 }

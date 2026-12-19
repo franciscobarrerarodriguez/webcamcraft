@@ -32,8 +32,15 @@ pub(crate) enum Command {
 }
 
 impl Command {
+    pub(crate) fn changes_status(self) -> bool {
+        matches!(
+            self,
+            Self::AiMode(_) | Self::Fov(_) | Self::Hdr(_) | Self::RunState(_) | Self::Zoom(_)
+        )
+    }
+
     pub(crate) fn to_write(self, sequence: u16) -> Result<ControlWrite, ProtoError> {
-        let remo = |destination: u8, command: u16, payload: Vec<u8>| {
+        let remo = |command: u16, destination: u8, payload: Vec<u8>| {
             remo_write(&RemoFrame {
                 command,
                 destination,
@@ -53,28 +60,28 @@ impl Command {
             }
             Self::Fov(fov) => Ok(direct(&[DIRECT_SET_FOV, 1, fov.wire()])),
             Self::GimbalAngle(angles) => {
-                remo(REMO_ADDRESS_AI, REMO_GIMBAL_ANGLE, angles.to_payload())
+                remo(REMO_GIMBAL_ANGLE, REMO_ADDRESS_AI, angles.to_payload())
             }
             Self::GimbalSpeed(speed) => {
-                remo(REMO_ADDRESS_AI, REMO_GIMBAL_SPEED, speed.to_payload())
+                remo(REMO_GIMBAL_SPEED, REMO_ADDRESS_AI, speed.to_payload())
             }
-            Self::GimbalStop => remo(REMO_ADDRESS_AI, REMO_GIMBAL_STOP, Vec::new()),
+            Self::GimbalStop => remo(REMO_GIMBAL_STOP, REMO_ADDRESS_AI, Vec::new()),
             Self::Hdr(enabled) => Ok(direct(&[DIRECT_SET_HDR, 1, u8::from(enabled)])),
             Self::Mirror(enabled) => remo(
-                REMO_ADDRESS_CAMERA,
                 REMO_MIRROR,
+                REMO_ADDRESS_CAMERA,
                 u32::from(enabled).to_le_bytes().to_vec(),
             ),
             Self::RunState(state) => remo(
-                REMO_ADDRESS_CAMERA,
                 REMO_RUN_STATUS,
+                REMO_ADDRESS_CAMERA,
                 state.request_payload(),
             ),
             Self::TrackingSpeed(speed) => {
-                remo(REMO_ADDRESS_AI, REMO_TRACK_SPEED, vec![speed.wire()])
+                remo(REMO_TRACK_SPEED, REMO_ADDRESS_AI, vec![speed.wire()])
             }
             Self::ZoneTracking(enabled) => {
-                remo(REMO_ADDRESS_AI, REMO_ZONE_TRACKING, vec![u8::from(enabled)])
+                remo(REMO_ZONE_TRACKING, REMO_ADDRESS_AI, vec![u8::from(enabled)])
             }
             Self::Zoom(value) => Ok(ControlWrite {
                 data: value.min(ZOOM_MAX).to_le_bytes().to_vec(),
@@ -86,8 +93,8 @@ impl Command {
 }
 
 pub(crate) fn remo_query(
-    destination: u8,
     command: u16,
+    destination: u8,
     sequence: u16,
 ) -> Result<[u8; EXTENSION_UNIT_PAYLOAD_LENGTH], ProtoError> {
     RemoFrame {

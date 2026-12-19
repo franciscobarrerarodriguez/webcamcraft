@@ -120,15 +120,7 @@ mod tests {
         REMO_FACE_EXPOSURE_READ, REMO_GIMBAL_ANGLE, REMO_GIMBAL_SPEED, REMO_GIMBAL_STATE,
         REMO_GIMBAL_STOP, REMO_MIRROR_READ, REMO_TRACK_SPEED, REMO_ZONE_TRACKING,
     };
-
-    fn hex(text: &str) -> Vec<u8> {
-        (0..text.len())
-            .step_by(2)
-            .map(|index| {
-                u8::from_str_radix(&text[index..index + 2], 16).expect("test vectors are valid hex")
-            })
-            .collect()
-    }
+    use crate::test_support::hex;
 
     fn frame(command: u16, destination: u8, sequence: u16) -> RemoFrame {
         RemoFrame {

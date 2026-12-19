@@ -1,17 +1,37 @@
+mod artwork;
 mod camera;
 mod logger;
+mod menu_bar;
 mod proto;
+#[cfg(test)]
+mod test_support;
 mod ui;
 mod usb;
 
+use std::process::ExitCode;
 use std::time::Instant;
 
 use logger::StderrLogger;
 use ui::WebcamCraftApp;
 
-fn main() -> eframe::Result {
+fn main() -> ExitCode {
     let started = Instant::now();
     StderrLogger::init();
+    let outcome = if menu_bar::is_requested() {
+        menu_bar::run().map_err(|error| error.to_string())
+    } else {
+        run_window(started).map_err(|error| error.to_string())
+    };
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            log::error!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_window(started: Instant) -> eframe::Result {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()

@@ -40,15 +40,7 @@ mod tests {
     use crate::proto::proto_error::ProtoError;
     use crate::proto::remo_frame::RemoFrame;
     use crate::proto::wire::REMO_FIRMWARE_VERSION;
-
-    fn hex(text: &str) -> Vec<u8> {
-        (0..text.len())
-            .step_by(2)
-            .map(|index| {
-                u8::from_str_radix(&text[index..index + 2], 16).expect("test vectors are valid hex")
-            })
-            .collect()
-    }
+    use crate::test_support::hex;
 
     #[test]
     fn reads_the_version_the_sdk_logged_from_a_captured_reply() {

@@ -85,6 +85,7 @@ impl eframe::App for WebcamCraftApp {
                 "first frame {} ms after launch",
                 started.elapsed().as_millis()
             );
+            crate::menu_bar::launch_helper();
         }
         let state = self.link.snapshot();
         egui::Panel::top("header")

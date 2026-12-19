@@ -45,15 +45,7 @@ mod tests {
     use crate::proto::fov::Fov;
     use crate::proto::human_framing::HumanFraming;
     use crate::proto::run_state::RunState;
-
-    fn hex(text: &str) -> Vec<u8> {
-        (0..text.len())
-            .step_by(2)
-            .map(|index| {
-                u8::from_str_radix(&text[index..index + 2], 16).expect("test vectors are valid hex")
-            })
-            .collect()
-    }
+    use crate::test_support::hex;
 
     #[test]
     fn parses_an_idle_sleeping_camera() {

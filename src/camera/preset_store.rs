@@ -16,16 +16,33 @@ impl PresetStore {
         self.slots.get(slot).copied().flatten()
     }
 
+    #[cfg(test)]
+    pub(crate) fn in_memory() -> Self {
+        Self {
+            path: None,
+            slots: [None; PRESET_SLOTS],
+        }
+    }
+
     pub(crate) fn load() -> Self {
         let path = std::env::var_os("HOME").map(|home| {
             PathBuf::from(home).join("Library/Application Support/webcamcraft/presets.txt")
         });
-        let slots = path
+        let mut store = Self {
+            path,
+            slots: [None; PRESET_SLOTS],
+        };
+        store.reload();
+        store
+    }
+
+    pub(crate) fn reload(&mut self) {
+        self.slots = self
+            .path
             .as_ref()
             .and_then(|path| fs::read_to_string(path).ok())
             .map(|text| parse(&text))
             .unwrap_or_default();
-        Self { path, slots }
     }
 
     pub(crate) fn set(&mut self, preset: Preset, slot: usize) -> std::io::Result<()> {
