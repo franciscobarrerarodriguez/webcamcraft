@@ -1,0 +1,42 @@
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+allowed-idents-below-min-chars = ["id", "ui"]
+disallowed-names = [
+    "..",
+    "acc",
+    "addr",
+    "arr",
+    "attr",
+    "buf",
+    "cfg",
+    "cmd",
+    "cnt",
+    "ctx",
+    "curr",
+    "desc",
+    "dev",
+    "dir",
+    "dst",
+    "elem",
+    "err",
+    "idx",
+    "len",
+    "msg",
+    "num",
+    "obj",
+    "opt",
+    "pkt",
+    "prev",
+    "ptr",
+    "req",
+    "res",
+    "resp",
+    "ret",
+    "seq",
+    "src",
+    "tmp",
+    "val",
+]
+min-ident-chars-threshold = 2
+source-item-ordering = ["enum", "impl", "struct", "trait"]
+too-many-arguments-threshold = 4

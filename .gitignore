@@ -1,0 +1,6 @@
+/target
+/dist
+.DS_Store
+/.claude/settings.local.json
+/tools/capture/harness
+/tools/capture/hook.dylib

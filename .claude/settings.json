@@ -1,0 +1,111 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/enforce-cargo.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/protect-secrets.sh"
+          },
+          {
+            "type": "command",
+            "command": ".claude/hooks/block-hardcoded-secrets.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/block-docs-folder.sh"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": ".claude/hooks/lint-after-edit.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "codegraph mark-dirty",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "codegraph sync-if-dirty"
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "claude-code-setup@claude-plugins-official": true
+  },
+  "permissions": {
+    "allow": [
+      "mcp__codegraph__*",
+      "mcp__context7__query-docs",
+      "mcp__context7__resolve-library-id",
+      "Bash(codegraph explore *)",
+      "Bash(rtk find *)",
+      "Bash(rtk gain *)",
+      "Bash(rtk grep *)",
+      "Bash(rtk ls *)",
+      "Bash(rtk read *)",
+      "Bash(rtk wc *)",
+      "Bash(rtk git branch *)",
+      "Bash(rtk git diff *)",
+      "Bash(rtk git log *)",
+      "Bash(rtk git show *)",
+      "Bash(rtk git status *)",
+      "Bash(cargo fmt *)",
+      "Bash(rtk cargo fmt *)",
+      "Bash(rtk proxy cargo fmt *)",
+      "Bash(cargo clippy *)",
+      "Bash(rtk cargo clippy *)",
+      "Bash(rtk proxy cargo clippy *)",
+      "Bash(cargo test *)",
+      "Bash(rtk cargo test *)",
+      "Bash(rtk proxy cargo test *)",
+      "Bash(cargo build *)",
+      "Bash(rtk cargo build *)",
+      "Bash(rtk proxy cargo build *)",
+      "Bash(cargo check *)",
+      "Bash(rtk cargo check *)",
+      "Bash(rtk proxy cargo check *)"
+    ]
+  }
+}
