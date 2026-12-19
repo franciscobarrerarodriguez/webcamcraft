@@ -1,6 +1,8 @@
-<img src="resources/img/app-icon.png" alt="WebcamCraft icon" width="128" align="right">
+<p align="center">
+  <img src="resources/img/app-icon.png" alt="WebcamCraft icon" width="128">
+</p>
 
-# WebcamCraft
+<h1 align="center">WebcamCraft</h1>
 
 A fast, native macOS controller for the **OBSBOT Tiny 2** webcam, written in Rust.
 It opens, finds the camera and connects: no account, no device picker, no network, no analytics.
